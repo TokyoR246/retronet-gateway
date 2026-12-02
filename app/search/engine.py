@@ -5,12 +5,21 @@
 import io
 import os
 import re
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
+from urllib.parse import urlparse
+
+from typing_extensions import ParamSpec
 
 from app.archives.arquivo import ArquivoArchiveProvider
 from app.archives.capture import Capture
+from app.search.meta import QueryMetadata, RealtimeMetadata
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
+P = ParamSpec("P")
+R = TypeVar("R")
 
 
 def _format(template: str, **kwargs) -> str:
@@ -34,15 +43,83 @@ def _get_file_as_buffer(file_path: Path):
     return io.StringIO(file_path.read_text(encoding="utf-8"))
 
 
+def _get_elapsed(
+    func: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+) -> tuple[float, R]:
+    start = time.perf_counter()
+    return_data = func(*args, **kwargs)
+    elapsed = time.perf_counter() - start
+    return elapsed, return_data
+
+
+def _split_into_thirds_by_word(text: str) -> str:
+    n = len(text)
+    if n < 3:
+        return text
+
+    first_break = text.find(" ", n // 3)
+    second_break = text.find(" ", (2 * n) // 3)
+
+    if first_break == -1 or second_break == -1 or first_break == second_break:
+        third = n // 3
+        return f"{text[:third]}\n{text[third : 2 * third]}\n{text[2 * third :]}"
+
+    return (
+        f"{text[:first_break]}<br>"
+        f"{text[first_break + 1 : second_break]}<br>"
+        f"{text[second_break + 1 :]}"
+    )
+
+
+def _format_snippet(snippet: str) -> str:
+    snippet = _split_into_thirds_by_word(snippet)
+    snippet = snippet.replace("<em>", "<b>")
+    snippet = snippet.replace("</em>", "</b>")
+    return snippet
+
+
+def _is_url(text: str) -> bool:
+    if not isinstance(text, str):
+        return False
+
+    text = text.strip()
+    if " " in text:
+        return False
+
+    if not text.startswith(("http://", "https://")):
+        text = "https://" + text
+
+    try:
+        result = urlparse(text)
+        has_domain = "." in result.netloc and not result.netloc.startswith(".")
+        return result.scheme in ("http", "https") and has_domain
+    except ValueError:
+        return False
+
+
+def _url_to_words(url: str) -> str:
+    if not isinstance(url, str):
+        return ""
+
+    cleaned = re.sub(r"^(https?:)?//", "", url.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", cleaned)
+    return cleaned.strip()
+
+
 class SearchEngine:
-    def perform_query(self, query: str) -> list[Capture]:
+    def perform_query(self, query: str) -> (QueryMetadata, list[Capture]):
+        if _is_url(query):
+            query = _url_to_words(query)
+
         arquivo = ArquivoArchiveProvider()
-        return arquivo.get_captures(
+
+        elapsed, captures = _get_elapsed(
+            arquivo.get_captures,
             "https://arquivo.pt/textsearch",
             {
-                "q": f"{query}",
+                "q": query,
                 "offset": 0,
-                "maxItems": 60,
+                "maxItems": 100,
                 "dedupField": "url",
                 "dedupValue": 1,
                 "to": 1999,
@@ -50,6 +127,19 @@ class SearchEngine:
                 "language": "en",
             },
         )
+
+        for capture in captures:
+            capture.snippet = _format_snippet(capture.snippet)
+
+        query_metadata = QueryMetadata.from_dict(
+            {
+                "query": query,
+                "total_results": len(captures),
+                "elapsed": elapsed,
+            }
+        )
+
+        return query_metadata, captures
 
     def paginate_results(self, captures: list[Capture]) -> list[list[Capture]]:
         results_per_page = int(os.getenv("RESULTS_PER_PAGE", "10"))
@@ -59,11 +149,11 @@ class SearchEngine:
         ]
         return pages
 
-    def stitch_results(self, results: list[list[Capture]]) -> list[io.StringIO]:
-        buffers = []
+    def stitch_results(self, pages: list[list[Capture]]) -> list[io.StringIO]:
+        page_buffers = []
 
-        for page in results:
-            buffer = io.StringIO()
+        for page in pages:
+            page_buffer = io.StringIO()
 
             for result in page:
                 substituted_result = _substitute_values(
@@ -72,20 +162,36 @@ class SearchEngine:
                     ),
                     result.to_dict(),
                 )
-                buffer.seek(0, io.SEEK_END)
-                buffer.write(substituted_result.getvalue())
+                page_buffer.seek(0, io.SEEK_END)
+                page_buffer.write(substituted_result.getvalue())
 
-            buffers.append(buffer)
+            page_buffers.append(page_buffer)
 
-        return buffers
+        return page_buffers
 
-    def substitute_frontend(self, search_metadata: dict) -> io.StringIO:
-        return _substitute_values(
-            _get_file_as_buffer(TEMPLATES / "se_2000" / "components" / "frontend.html"),
-            search_metadata,
-        )
-
-    def substitute_results(
-        self, frontend: io.StringIO, results: io.StringIO
+    def redraw(
+        self,
+        page_buffer: io.StringIO,
+        query_metadata: QueryMetadata,
+        realtime_metadata: RealtimeMetadata,
     ) -> io.StringIO:
-        return _substitute_values(frontend, {"search_results": results.getvalue()})
+        subbed_frontend = _substitute_values(
+            _get_file_as_buffer(TEMPLATES / "se_2000" / "components" / "frontend.html"),
+            query_metadata.to_dict(),
+        )
+        subbed_results = _substitute_values(
+            subbed_frontend, {"search_results": page_buffer.getvalue()}
+        )
+        subbed_realtime_metadata = _substitute_values(
+            subbed_results, realtime_metadata.to_dict()
+        )
+        return subbed_realtime_metadata
+
+    def return_no_results(self, query_metadata: QueryMetadata) -> io.StringIO:
+        subbed_frontend = _substitute_values(
+            _get_file_as_buffer(
+                TEMPLATES / "se_2000" / "components" / "no_results.html"
+            ),
+            query_metadata.to_dict(),
+        )
+        return subbed_frontend

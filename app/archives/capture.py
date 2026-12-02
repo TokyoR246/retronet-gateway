@@ -13,9 +13,9 @@ class Capture:
     def from_dict(cls, data: dict) -> "Capture":
         return cls(
             title=data["title"],
-            url=data["linkToOriginalFile"],
+            url=data["linkToNoFrame"],
             timestamp=datetime.strptime(data["tstamp"], "%Y%m%d%H%M%S"),
-            snippet=data["snippet"]
+            snippet=data["snippet"],
         )
 
     def to_dict(self) -> dict:
@@ -23,8 +23,5 @@ class Capture:
             "title": self.title,
             "url": self.url,
             "timestamp": self.timestamp,
-            "snippet": self.snippet
+            "snippet": self.snippet,
         }
-
-class CaptureData:
-    pass
