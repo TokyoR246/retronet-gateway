@@ -1,3 +1,5 @@
+import os
+
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -27,8 +29,13 @@ def fetch_items(url: str, query_params: dict) -> dict:
     with create_session() as session:
         try:
             response = session.get(
-                url, params=query_params, timeout=(3.05, 20)
-            )  # TODO: Add these to a config file
+                url,
+                params=query_params,
+                timeout=(
+                    float(os.getenv("CONNECT_TIMEOUT", "3.05")),
+                    float(os.getenv("READ_TIMEOUT", "20")),
+                ),
+            )
             response.raise_for_status()
             return response.json()
 
