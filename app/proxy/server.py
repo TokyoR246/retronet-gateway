@@ -40,9 +40,7 @@ async def handle_search(request: web.Request) -> web.Response:
     engine = SearchEngine()
     query_metadata, captures = engine.perform_query(query)
 
-    if len(captures) == 0:
-        html = engine.return_no_results(query_metadata)
-    else:
+    if len(captures) > 0:
         pages = engine.paginate_results(captures)
         page = _clamp(page, 1, len(pages))
 
@@ -58,6 +56,9 @@ async def handle_search(request: web.Request) -> web.Response:
 
         results = engine.stitch_results(pages)
         html = engine.redraw(results[page - 1], query_metadata, realtime_metadata)
+    else:
+        html = engine.return_no_results(query_metadata)
+
     return web.Response(text=html.getvalue(), content_type="text/html")
 
 
