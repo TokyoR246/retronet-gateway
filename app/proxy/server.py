@@ -15,6 +15,7 @@ IMAGES = (
 )
 
 routes = web.RouteTableDef()
+engine = SearchEngine()
 
 
 def _clamp(value: float, min_value: float, max_value: float) -> float:
@@ -22,14 +23,10 @@ def _clamp(value: float, min_value: float, max_value: float) -> float:
 
 
 @routes.get("/")
-async def hello(request: web.Request) -> web.Response:
-    greeting_msg = (
-        "Hello from the modern computer's web server! "
-        "If you can see this message, that means the proxy is correctly "
-        "serving webpage content over the LAN connection, and no Internet "
-        "connection is involved on the vintage computer's side."
+async def landing(request: web.Request) -> web.Response:
+    return web.Response(
+        text=engine.return_landing_page().getvalue(), content_type="text/html"
     )
-    return web.Response(text=greeting_msg)
 
 
 @routes.get("/search")
@@ -37,7 +34,6 @@ async def handle_search(request: web.Request) -> web.Response:
     query = request.query.get("q", "")
     page = int(request.query.get("page", 1))
 
-    engine = SearchEngine()
     query_metadata, captures = engine.perform_query(query)
 
     if len(captures) > 0:
