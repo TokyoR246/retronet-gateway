@@ -338,6 +338,41 @@ def get_resource_by_url(url: str) -> Resource | None:
     return resource
 
 
+def save_miss(url: str) -> None:
+    conn = get_connection()
+    checked_at = datetime.now(timezone.utc)
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO archived_misses (url, checked_at)
+            VALUES (?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                checked_at = excluded.checked_at
+            """,
+            (url, checked_at.isoformat()),
+        )
+        conn.commit()
+
+    finally:
+        conn.close()
+
+
+def has_miss(url: str) -> bool:
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1 FROM archived_misses WHERE url = ?", (url,))
+        found = cursor.fetchone() is not None
+
+    finally:
+        conn.close()
+
+    return found
+
+
 def get_queries() -> list[Query]:
     conn = get_connection()
 
