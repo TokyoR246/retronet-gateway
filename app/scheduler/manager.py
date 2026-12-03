@@ -2,19 +2,67 @@ from __future__ import annotations
 
 import os
 from typing import NamedTuple
+from urllib.parse import urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from app.scheduler.rate_limiter import RecurringTimer
+
+MAX_RESOURCE_BYTES = 32 * 1024 * 1024
+
+
+class Retrieved(NamedTuple):
+    body: bytes | None
+    content_type: str
+    url: str
+    status: int | None
+
+
+def _interval(env_name: str) -> float:
+    raw = os.getenv(env_name) or os.getenv("REQ_QUEUE_INTERVAL", "3")
+    try:
+        value = float(raw)
+    except ValueError:
+        return 3.0
+    if value < 0:
+        return 3.0
+    return value
+
+
+arquivo_limiter = RecurringTimer("arquivo", _interval("ARQUIVO_QUEUE_INTERVAL"))
+wayback_limiter = RecurringTimer("wayback", _interval("WAYBACK_QUEUE_INTERVAL"))
+default_limiter = RecurringTimer("other", _interval("REQ_QUEUE_INTERVAL"))
+arquivo_limiter.start()
+wayback_limiter.start()
+default_limiter.start()
+
+
+def _http_budget() -> float:
+    try:
+        connect = float(os.getenv("CONNECT_TIMEOUT", "3.05"))
+        read = float(os.getenv("READ_TIMEOUT", "20"))
+    except ValueError:
+        connect, read = 3.05, 20.0
+    return connect + read + 2
+
+
+def _limiter_for(url: str) -> RecurringTimer:
+    host = (urlparse(url).hostname or "").lower()
+    if host == "arquivo.pt" or host.endswith(".arquivo.pt"):
+        return arquivo_limiter
+    if host == "archive.org" or host.endswith(".archive.org"):
+        return wayback_limiter
+    return default_limiter
+
 
 def create_session() -> requests.Session:
     session = requests.Session()
 
-    retry_strategy = Retry(
-        total=3, backoff_factor=3, status_forcelist=[429, 500, 502, 503, 504]
-    )
-    adapter = HTTPAdapter(max_retries=retry_strategy)
+    # A retry has to be another queued send. urllib3 would repeat a 429
+    # from inside this call and skip the provider interval.
+    adapter = HTTPAdapter(max_retries=Retry(total=False))
     session.mount("https://", adapter)
     session.mount("http://", adapter)
 
@@ -29,7 +77,32 @@ def create_session() -> requests.Session:
     return session
 
 
-def fetch_items(url: str, query_params: dict) -> dict:
+def fetch_items(url: str, query_params: dict) -> dict | list | None:
+    return _limiter_for(url).submit(
+        _fetch_items, url, query_params, timeout=_http_budget()
+    )
+
+
+def fetch_bytes(
+    url: str,
+    method: str = "GET",
+    data: bytes | None = None,
+    request_content_type: str = "",
+) -> Retrieved:
+    loaded = _limiter_for(url).submit(
+        _fetch_bytes,
+        url,
+        method,
+        data,
+        request_content_type,
+        timeout=_http_budget(),
+    )
+    if not isinstance(loaded, Retrieved):
+        return Retrieved(None, "", "", None)
+    return loaded
+
+
+def _fetch_items(url: str, query_params: dict) -> dict | list | None:
     with create_session() as session:
         try:
             response = session.get(
@@ -50,20 +123,10 @@ def fetch_items(url: str, query_params: dict) -> dict:
         except requests.exceptions.RequestException as err:
             print(f"Network or connection error: {err}")
 
-        return {}
+        return None
 
 
-MAX_RESOURCE_BYTES = 32 * 1024 * 1024
-
-
-class Retrieved(NamedTuple):
-    body: bytes | None
-    content_type: str
-    url: str
-    status: int | None
-
-
-def fetch_bytes(
+def _fetch_bytes(
     url: str,
     method: str = "GET",
     data: bytes | None = None,
@@ -93,9 +156,7 @@ def fetch_bytes(
 
         except requests.exceptions.HTTPError as http_err:
             status = (
-                http_err.response.status_code
-                if http_err.response is not None
-                else None
+                http_err.response.status_code if http_err.response is not None else None
             )
             final_url = http_err.response.url if http_err.response is not None else ""
             print(f"HTTP error occurred: {http_err} (Status: {status})")

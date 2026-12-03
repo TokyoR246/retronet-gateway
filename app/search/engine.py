@@ -142,10 +142,14 @@ class SearchEngine:
                 },
             )
 
-            for capture in captures:
-                capture.snippet = _format_snippet(capture.snippet)
+            if captures is None:
+                print("The archive request failed. Results were not saved.")
+                captures = []
+            else:
+                for capture in captures:
+                    capture.snippet = _format_snippet(capture.snippet)
 
-            captures = save_query_results(query, captures).captures
+                captures = save_query_results(query, captures).captures
 
         query_metadata = QueryMetadata.from_dict(
             {
