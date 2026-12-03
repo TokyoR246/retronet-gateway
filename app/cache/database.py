@@ -16,8 +16,12 @@ def get_app_data_dir() -> Path:
     if env_override:
         data_dir = Path(env_override)
     elif sys.platform == "win32":
-        program_data = os.environ.get("LOCALAPPDATA", r"C:\ProgramData")
-        data_dir = Path(program_data) / APP_NAME
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        data_dir = (
+            Path(local_app_data)
+            if local_app_data
+            else Path.home() / "AppData" / "Local"
+        ) / APP_NAME
     elif sys.platform == "darwin":
         data_dir = Path("~/Library/Application Support").expanduser() / APP_NAME
     else:
