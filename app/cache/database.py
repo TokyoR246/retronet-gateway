@@ -3,9 +3,10 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
-from app.cache.objects import Capture, Page, Query
+from app.cache.objects import Capture, Page, Query, Resource
 from app.cache.schema import SCHEMA_SQL
 
 APP_NAME = "RetroNetGateway"
@@ -69,7 +70,7 @@ def get_connection() -> sqlite3.Connection:
     data_dir = get_data_dir()
     db_file = get_db_file()
     data_dir.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_file)
+    conn = sqlite3.connect(db_file, timeout=30.0)
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.row_factory = sqlite3.Row
@@ -231,7 +232,7 @@ def save_capture(query_id: int, capture: Capture) -> int:
     return save_captures(query_id, [capture])[0].capture_id
 
 
-def save_page(url: str) -> int:
+def save_page(url: str, resource_id: int | None = None) -> int:
     conn = get_connection()
 
     try:
@@ -239,16 +240,13 @@ def save_page(url: str) -> int:
 
         cursor.execute(
             """
-            INSERT INTO archived_pages (url)
-            VALUES (?)
-            ON CONFLICT(url) DO NOTHING
+            INSERT INTO archived_pages (url, resource_id)
+            VALUES (?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                resource_id = COALESCE(excluded.resource_id, archived_pages.resource_id)
+            RETURNING id
             """,
-            (url,),
-        )
-
-        cursor.execute(
-            "SELECT id FROM archived_pages WHERE url = ?",
-            (url,),
+            (url, resource_id),
         )
         page_id = cursor.fetchone()["id"]
 
@@ -258,6 +256,86 @@ def save_page(url: str) -> int:
         conn.close()
 
     return page_id
+
+
+def _resource_from_row(row: sqlite3.Row) -> Resource:
+    return Resource.from_dict(
+        {
+            "resource_id": row["id"],
+            "url": row["url"],
+            "content_type": row["content_type"],
+            "sha256": row["sha256"],
+            "size": row["size"],
+            "path": row["path"],
+            "fetched_at": row["fetched_at"],
+        }
+    )
+
+
+def save_resource(
+    url: str, content_type: str, sha256: str, size: int, path: str
+) -> Resource:
+    conn = get_connection()
+    fetched_at = datetime.now(timezone.utc)
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO archived_resources (
+                url, content_type, sha256, size, path, fetched_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                content_type = excluded.content_type,
+                sha256 = excluded.sha256,
+                size = excluded.size,
+                path = excluded.path,
+                fetched_at = excluded.fetched_at
+            RETURNING id
+            """,
+            (url, content_type, sha256, size, path, fetched_at.isoformat()),
+        )
+        resource_id = cursor.fetchone()["id"]
+        conn.commit()
+
+    finally:
+        conn.close()
+
+    return Resource(
+        resource_id=resource_id,
+        url=url,
+        content_type=content_type,
+        sha256=sha256,
+        size=size,
+        path=path,
+        fetched_at=fetched_at,
+    )
+
+
+def get_resource_by_url(url: str) -> Resource | None:
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, url, content_type, sha256, size, path, fetched_at
+            FROM archived_resources
+            WHERE url = ?
+            """,
+            (url,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+
+        resource = _resource_from_row(row)
+
+    finally:
+        conn.close()
+
+    return resource
 
 
 def get_queries() -> list[Query]:
@@ -404,6 +482,16 @@ def get_capture_by_id(id: int) -> Capture | None:
     return capture
 
 
+def _page_from_row(row: sqlite3.Row) -> Page:
+    return Page.from_dict(
+        {
+            "page_id": row["id"],
+            "url": row["url"],
+            "resource_id": row["resource_id"],
+        }
+    )
+
+
 def get_pages() -> list[Page]:
     conn = get_connection()
 
@@ -411,20 +499,12 @@ def get_pages() -> list[Page]:
         cursor = conn.cursor()
         cursor.execute(
             """
-            SELECT id, url
+            SELECT id, url, resource_id
             FROM archived_pages
             ORDER BY id
             """
         )
-        pages = [
-            Page.from_dict(
-                {
-                    "page_id": row["id"],
-                    "url": row["url"],
-                }
-            )
-            for row in cursor.fetchall()
-        ]
+        pages = [_page_from_row(row) for row in cursor.fetchall()]
 
     finally:
         conn.close()
@@ -438,7 +518,7 @@ def get_page_by_id(id: int) -> Page | None:
     try:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT id, url FROM archived_pages WHERE id = ?",
+            "SELECT id, url, resource_id FROM archived_pages WHERE id = ?",
             (id,),
         )
 
@@ -446,12 +526,7 @@ def get_page_by_id(id: int) -> Page | None:
         if page_tuple is None:
             return None
 
-        page = Page.from_dict(
-            {
-                "page_id": page_tuple["id"],
-                "url": page_tuple["url"],
-            }
-        )
+        page = _page_from_row(page_tuple)
 
     finally:
         conn.close()
