@@ -5,7 +5,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from app.cache.objects import Page, Query
+from app.cache.objects import Capture, Page, Query
 from app.cache.schema import SCHEMA_SQL
 
 APP_NAME = "RetroNetGateway"
@@ -58,6 +58,7 @@ def delete_db_files() -> None:
     db_file.unlink(missing_ok=True)
     db_wal_file.unlink(missing_ok=True)
     db_shm_file.unlink(missing_ok=True)
+    print("Deleted DB files successfully")
 
 
 def get_connection() -> sqlite3.Connection:
@@ -71,6 +72,49 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _capture_from_row(
+    capture_id: int,
+    query_id: int,
+    title: str,
+    url: str,
+    timestamp: str,
+    snippet: str,
+) -> Capture:
+    return Capture.from_dict(
+        {
+            "capture_id": capture_id,
+            "query_id": query_id,
+            "title": title,
+            "url": url,
+            "timestamp": timestamp,
+            "snippet": snippet,
+        }
+    )
+
+
+def _load_captures(cursor: sqlite3.Cursor, query_id: int) -> list[Capture]:
+    cursor.execute(
+        """
+        SELECT id, query_id, title, url, timestamp, snippet
+        FROM archived_captures
+        WHERE query_id = ?
+        ORDER BY id
+        """,
+        (query_id,),
+    )
+    return [
+        _capture_from_row(
+            row["id"],
+            row["query_id"],
+            row["title"],
+            row["url"],
+            row["timestamp"],
+            row["snippet"],
+        )
+        for row in cursor.fetchall()
+    ]
+
+
 def initialize_database() -> None:
     conn = get_connection()
 
@@ -78,28 +122,71 @@ def initialize_database() -> None:
         cursor = conn.cursor()
         cursor.executescript(SCHEMA_SQL)
         conn.commit()
+        print("Database initialized")
 
     finally:
         conn.close()
+
+
+def _save_query_row(cursor: sqlite3.Cursor, query: str) -> int:
+    cursor.execute(
+        "INSERT INTO archived_queries (query) VALUES (?) ON CONFLICT(query) DO NOTHING",
+        (query,),
+    )
+    cursor.execute(
+        "SELECT id FROM archived_queries WHERE query = ?",
+        (query,),
+    )
+    return cursor.fetchone()["id"]
+
+
+def _insert_captures(
+    cursor: sqlite3.Cursor, query_id: int, captures: list[Capture]
+) -> list[Capture]:
+    saved = []
+
+    for capture in captures:
+        cursor.execute(
+            """
+            INSERT INTO archived_captures (
+                query_id, title, url, timestamp, snippet
+            )
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(query_id, url) DO UPDATE SET
+                title = excluded.title,
+                timestamp = excluded.timestamp,
+                snippet = excluded.snippet
+            RETURNING id
+            """,
+            (
+                query_id,
+                capture.title,
+                capture.url,
+                capture.timestamp.isoformat(),
+                capture.snippet,
+            ),
+        )
+        capture_id = cursor.fetchone()["id"]
+
+        saved.append(
+            Capture(
+                capture_id=capture_id,
+                query_id=query_id,
+                title=capture.title,
+                url=capture.url,
+                timestamp=capture.timestamp,
+                snippet=capture.snippet,
+            )
+        )
+
+    return saved
 
 
 def save_query(query: str) -> int:
     conn = get_connection()
 
     try:
-        cursor = conn.cursor()
-
-        cursor.execute(
-            "INSERT INTO archived_queries (query) VALUES (?) ON CONFLICT(query) DO NOTHING",
-            (query,),
-        )
-
-        cursor.execute(
-            "SELECT id FROM archived_queries WHERE query = ?",
-            (query,),
-        )
-        query_id = cursor.fetchone()["id"]
-
+        query_id = _save_query_row(conn.cursor(), query)
         conn.commit()
 
     finally:
@@ -108,7 +195,39 @@ def save_query(query: str) -> int:
     return query_id
 
 
-def save_page(url: str, query_id: int | None = None) -> int:
+def save_query_results(query: str, captures: list[Capture]) -> Query:
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+        query_id = _save_query_row(cursor, query)
+        saved = _insert_captures(cursor, query_id, captures)
+        conn.commit()
+
+    finally:
+        conn.close()
+
+    return Query(query_id=query_id, query=query, captures=saved)
+
+
+def save_captures(query_id: int, captures: list[Capture]) -> list[Capture]:
+    conn = get_connection()
+
+    try:
+        saved = _insert_captures(conn.cursor(), query_id, captures)
+        conn.commit()
+
+    finally:
+        conn.close()
+
+    return saved
+
+
+def save_capture(query_id: int, capture: Capture) -> int:
+    return save_captures(query_id, [capture])[0].capture_id
+
+
+def save_page(url: str) -> int:
     conn = get_connection()
 
     try:
@@ -129,16 +248,6 @@ def save_page(url: str, query_id: int | None = None) -> int:
         )
         page_id = cursor.fetchone()["id"]
 
-        if query_id is not None:
-            cursor.execute(
-                """
-                INSERT INTO archived_query_pages (query_id, page_id)
-                VALUES (?, ?)
-                ON CONFLICT DO NOTHING
-                """,
-                (query_id, page_id),
-            )
-
         conn.commit()
 
     finally:
@@ -155,39 +264,28 @@ def get_queries() -> list[Query]:
 
         cursor.execute(
             """
-            SELECT
-                archived_queries.id AS query_id,
-                archived_queries.query,
-                archived_pages.url
+            SELECT id, query
             FROM archived_queries
-            LEFT JOIN archived_query_pages
-                ON archived_query_pages.query_id = archived_queries.id
-            LEFT JOIN archived_pages
-                ON archived_pages.id = archived_query_pages.page_id
-            ORDER BY archived_queries.id, archived_pages.id
+            ORDER BY id
             """
         )
+        query_rows = cursor.fetchall()
 
-        queries = []
-        grouped: dict[int, dict] = {}
-
-        for row in cursor.fetchall():
-            query_id = row["query_id"]
-            if query_id not in grouped:
-                grouped[query_id] = {
-                    "query_id": query_id,
+        queries = [
+            Query.from_dict(
+                {
+                    "query_id": row["id"],
                     "query": row["query"],
-                    "urls": [],
+                    "captures": _load_captures(cursor, row["id"]),
                 }
-                queries.append(grouped[query_id])
-
-            if row["url"] is not None:
-                grouped[query_id]["urls"].append(row["url"])
+            )
+            for row in query_rows
+        ]
 
     finally:
         conn.close()
 
-    return [Query.from_dict(query) for query in queries]
+    return queries
 
 
 def get_query_by_id(id: int) -> Query | None:
@@ -195,30 +293,20 @@ def get_query_by_id(id: int) -> Query | None:
 
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM archived_queries WHERE id = ?", (id,))
+        cursor.execute(
+            "SELECT id, query FROM archived_queries WHERE id = ?",
+            (id,),
+        )
 
         query_tuple = cursor.fetchone()
         if query_tuple is None:
             return None
 
-        cursor.execute(
-            """
-            SELECT archived_pages.url
-            FROM archived_query_pages
-            JOIN archived_pages
-                ON archived_pages.id = archived_query_pages.page_id
-            WHERE archived_query_pages.query_id = ?
-            ORDER BY archived_pages.id
-            """,
-            (query_tuple["id"],),
-        )
-
-        urls = [url_row["url"] for url_row in cursor.fetchall()]
         query = Query.from_dict(
             {
                 "query_id": query_tuple["id"],
                 "query": query_tuple["query"],
-                "urls": urls,
+                "captures": _load_captures(cursor, query_tuple["id"]),
             }
         )
 
@@ -228,45 +316,116 @@ def get_query_by_id(id: int) -> Query | None:
     return query
 
 
+def get_query_by_query(query: str) -> Query | None:
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id FROM archived_queries WHERE query = ?",
+            (query,),
+        )
+
+        row = cursor.fetchone()
+        if row is None:
+            return None
+
+        query_id = row["id"]
+
+    finally:
+        conn.close()
+
+    return get_query_by_id(query_id)
+
+
+def get_captures() -> list[Capture]:
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, query_id, title, url, timestamp, snippet
+            FROM archived_captures
+            ORDER BY id
+            """
+        )
+        captures = [
+            _capture_from_row(
+                row["id"],
+                row["query_id"],
+                row["title"],
+                row["url"],
+                row["timestamp"],
+                row["snippet"],
+            )
+            for row in cursor.fetchall()
+        ]
+
+    finally:
+        conn.close()
+
+    return captures
+
+
+def get_capture_by_id(id: int) -> Capture | None:
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, query_id, title, url, timestamp, snippet
+            FROM archived_captures
+            WHERE id = ?
+            """,
+            (id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+
+        capture = _capture_from_row(
+            row["id"],
+            row["query_id"],
+            row["title"],
+            row["url"],
+            row["timestamp"],
+            row["snippet"],
+        )
+
+    finally:
+        conn.close()
+
+    return capture
+
+
 def get_pages() -> list[Page]:
     conn = get_connection()
 
     try:
         cursor = conn.cursor()
-
         cursor.execute(
             """
-            SELECT
-                archived_pages.id AS page_id,
-                archived_pages.url,
-                archived_query_pages.query_id
+            SELECT id, url
             FROM archived_pages
-            LEFT JOIN archived_query_pages
-                ON archived_query_pages.page_id = archived_pages.id
-            ORDER BY archived_pages.id, archived_query_pages.query_id
+            ORDER BY id
             """
         )
-
-        pages = []
-        grouped: dict[int, dict] = {}
-
-        for row in cursor.fetchall():
-            page_id = row["page_id"]
-            if page_id not in grouped:
-                grouped[page_id] = {
-                    "page_id": page_id,
+        pages = [
+            Page.from_dict(
+                {
+                    "page_id": row["id"],
                     "url": row["url"],
-                    "query_ids": [],
                 }
-                pages.append(grouped[page_id])
-
-            if row["query_id"] is not None:
-                grouped[page_id]["query_ids"].append(row["query_id"])
+            )
+            for row in cursor.fetchall()
+        ]
 
     finally:
         conn.close()
 
-    return [Page.from_dict(page) for page in pages]
+    return pages
 
 
 def get_page_by_id(id: int) -> Page | None:
@@ -274,28 +433,19 @@ def get_page_by_id(id: int) -> Page | None:
 
     try:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM archived_pages WHERE id = ?", (id,))
+        cursor.execute(
+            "SELECT id, url FROM archived_pages WHERE id = ?",
+            (id,),
+        )
 
         page_tuple = cursor.fetchone()
         if page_tuple is None:
             return None
 
-        cursor.execute(
-            """
-            SELECT query_id
-            FROM archived_query_pages
-            WHERE page_id = ?
-            ORDER BY query_id
-            """,
-            (page_tuple["id"],),
-        )
-
-        query_ids = [query_row["query_id"] for query_row in cursor.fetchall()]
         page = Page.from_dict(
             {
                 "page_id": page_tuple["id"],
                 "url": page_tuple["url"],
-                "query_ids": query_ids,
             }
         )
 
@@ -303,3 +453,25 @@ def get_page_by_id(id: int) -> Page | None:
         conn.close()
 
     return page
+
+
+def get_page_by_url(url: str) -> Page | None:
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id FROM archived_pages WHERE url = ?",
+            (url,),
+        )
+
+        row = cursor.fetchone()
+        if row is None:
+            return None
+
+        page_id = row["id"]
+
+    finally:
+        conn.close()
+
+    return get_page_by_id(page_id)

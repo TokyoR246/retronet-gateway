@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 from typing import Any
 
-from app.archives.capture import Capture
+from app.cache.objects import Capture
 
 
 class ArchiveProvider(ABC):

@@ -1,5 +1,5 @@
 from app.archives.base import ArchiveProvider
-from app.archives.capture import Capture
+from app.cache.objects import Capture
 from app.scheduler.manager import fetch_items
 
 
@@ -9,7 +9,7 @@ class ArquivoArchiveProvider(ArchiveProvider):
 
         captures_list = []
         for capture_json in fetched_items.get("response_items", []):
-            capture = Capture.from_dict(capture_json)
+            capture = Capture.from_provider(capture_json)
             captures_list.append(capture)
 
         return captures_list

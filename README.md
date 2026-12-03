@@ -12,10 +12,10 @@ Installation instructions are pending.
 
 ## Usage
 
-To start the proxy server, run the following commands:
+To start the application, run the following commands:
 
 ```bash
-python -m app.proxy.server
+python -m app.main
 ```
 
 More detailed usage instructions are pending.

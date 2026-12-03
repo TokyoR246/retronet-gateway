@@ -50,7 +50,7 @@ async def handle_search(request: web.Request) -> web.Response:
                 + (page - 1) * int(os.getenv("RESULTS_PER_PAGE", "10")),
                 "results_on_page": len(pages[page - 1])
                 + ((page - 1) * int(os.getenv("RESULTS_PER_PAGE", "10"))),
-                "next_page": 1 + page,
+                "next_page": _clamp(1 + page, 1, len(pages)),
             }
         )
 
@@ -62,9 +62,9 @@ async def handle_search(request: web.Request) -> web.Response:
     return web.Response(text=html.getvalue(), content_type="text/html")
 
 
-app = web.Application()
-app.add_routes(routes)
-app.router.add_static("/images/", IMAGES)
-
-if __name__ == "__main__":
-    web.run_app(app)
+def create_app() -> web.Application:
+    app = web.Application()
+    app.add_routes(routes)
+    app.router.add_static("/images/", IMAGES)
+    print("Web app started")
+    return app
