@@ -14,7 +14,8 @@ from urllib.parse import urlparse
 from typing_extensions import ParamSpec
 
 from app.archives.arquivo import ArquivoArchiveProvider
-from app.archives.capture import Capture
+from app.cache.database import get_query_by_query, save_query_results
+from app.cache.objects import Capture
 from app.search.meta import QueryMetadata, RealtimeMetadata
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
@@ -107,29 +108,43 @@ def _url_to_words(url: str) -> str:
 
 
 class SearchEngine:
-    def perform_query(self, query: str) -> (QueryMetadata, list[Capture]):
+    def perform_query(self, query: str) -> tuple[QueryMetadata, list[Capture]]:
+        query = query.strip().lower()
+
         if _is_url(query):
             query = _url_to_words(query)
 
-        arquivo = ArquivoArchiveProvider()
+        elapsed, existing_query = _get_elapsed(get_query_by_query, query)
+        if existing_query is not None:
+            print("An existing matching query was found")
+            captures = existing_query.captures
+        else:
+            print(
+                "No existing matching query was found. "
+                "Sending request to archive provider..."
+            )
 
-        elapsed, captures = _get_elapsed(
-            arquivo.get_captures,
-            "https://arquivo.pt/textsearch",
-            {
-                "q": query,
-                "offset": 0,
-                "maxItems": 100,
-                "dedupField": "url",
-                "dedupValue": 1,
-                "to": 1999,
-                "timeline": "false",
-                "language": "en",
-            },
-        )
+            arquivo = ArquivoArchiveProvider()
 
-        for capture in captures:
-            capture.snippet = _format_snippet(capture.snippet)
+            elapsed, captures = _get_elapsed(
+                arquivo.get_captures,
+                "https://arquivo.pt/textsearch",
+                {
+                    "q": query,
+                    "offset": 0,
+                    "maxItems": 100,
+                    "dedupField": "url",
+                    "dedupValue": 1,
+                    "to": 1999,
+                    "timeline": "false",
+                    "language": "en",
+                },
+            )
+
+            for capture in captures:
+                capture.snippet = _format_snippet(capture.snippet)
+
+            captures = save_query_results(query, captures).captures
 
         query_metadata = QueryMetadata.from_dict(
             {
