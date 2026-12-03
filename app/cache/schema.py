@@ -18,8 +18,20 @@ CREATE TABLE IF NOT EXISTS archived_captures (
 CREATE INDEX IF NOT EXISTS idx_archived_captures_url
     ON archived_captures (url);
 
+CREATE TABLE IF NOT EXISTS archived_resources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS archived_pages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    url TEXT NOT NULL UNIQUE
+    url TEXT NOT NULL UNIQUE,
+    resource_id INTEGER,
+    FOREIGN KEY (resource_id) REFERENCES archived_resources (id)
 );
 """

@@ -16,6 +16,7 @@ from typing_extensions import ParamSpec
 from app.archives.arquivo import ArquivoArchiveProvider
 from app.cache.database import get_query_by_query, save_query_results
 from app.cache.objects import Capture
+from app.renderer.rewrite import replay_url
 from app.search.meta import QueryMetadata, RealtimeMetadata
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
@@ -171,11 +172,13 @@ class SearchEngine:
             page_buffer = io.StringIO()
 
             for result in page:
+                result_values = result.to_dict()
+                result_values["replay_url"] = replay_url(result.url) or result.url
                 substituted_result = _substitute_values(
                     _get_file_as_buffer(
                         TEMPLATES / "se_2000" / "components" / "search_result.html"
                     ),
-                    result.to_dict(),
+                    result_values,
                 )
                 page_buffer.seek(0, io.SEEK_END)
                 page_buffer.write(substituted_result.getvalue())

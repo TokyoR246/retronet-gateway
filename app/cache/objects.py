@@ -76,16 +76,57 @@ class Query:
 class Page:
     page_id: int
     url: str
+    resource_id: int | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> "Page":
         return cls(
             page_id=data["page_id"],
             url=data["url"],
+            resource_id=data.get("resource_id"),
         )
 
     def to_dict(self) -> dict:
         return {
             "page_id": self.page_id,
             "url": self.url,
+            "resource_id": self.resource_id,
+        }
+
+
+@dataclass
+class Resource:
+    resource_id: int | None
+    url: str
+    content_type: str
+    sha256: str
+    size: int
+    path: str
+    fetched_at: datetime
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Resource":
+        fetched_at = data["fetched_at"]
+        if isinstance(fetched_at, str):
+            fetched_at = datetime.fromisoformat(fetched_at)
+
+        return cls(
+            resource_id=data.get("resource_id"),
+            url=data["url"],
+            content_type=data["content_type"],
+            sha256=data["sha256"],
+            size=data["size"],
+            path=data["path"],
+            fetched_at=fetched_at,
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "resource_id": self.resource_id,
+            "url": self.url,
+            "content_type": self.content_type,
+            "sha256": self.sha256,
+            "size": self.size,
+            "path": self.path,
+            "fetched_at": self.fetched_at,
         }
