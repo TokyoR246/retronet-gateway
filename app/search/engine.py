@@ -210,3 +210,8 @@ class SearchEngine:
             query_metadata.to_dict(),
         )
         return subbed_frontend
+
+    def return_landing_page(self) -> io.StringIO:
+        return _get_file_as_buffer(
+            TEMPLATES / "se_2000" / "components" / "landing.html"
+        )
