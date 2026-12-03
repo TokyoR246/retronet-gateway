@@ -34,4 +34,10 @@ CREATE TABLE IF NOT EXISTS archived_pages (
     resource_id INTEGER,
     FOREIGN KEY (resource_id) REFERENCES archived_resources (id)
 );
+
+CREATE TABLE IF NOT EXISTS archived_misses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT NOT NULL UNIQUE,
+    checked_at TEXT NOT NULL
+);
 """

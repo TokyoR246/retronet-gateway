@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from typing import NamedTuple
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -21,6 +22,7 @@ def create_session() -> requests.Session:
     session.headers.update(
         {
             "Accept": "application/json",
+            "User-Agent": "RetroNetGateway/1.0 (vintage browser gateway)",
         }
     )
 
@@ -54,12 +56,19 @@ def fetch_items(url: str, query_params: dict) -> dict:
 MAX_RESOURCE_BYTES = 32 * 1024 * 1024
 
 
+class Retrieved(NamedTuple):
+    body: bytes | None
+    content_type: str
+    url: str
+    status: int | None
+
+
 def fetch_bytes(
     url: str,
     method: str = "GET",
     data: bytes | None = None,
     request_content_type: str = "",
-) -> tuple[bytes, str, str] | None:
+) -> Retrieved:
     headers = {"Accept": "*/*"}
     if request_content_type:
         headers["Content-Type"] = request_content_type
@@ -80,23 +89,23 @@ def fetch_bytes(
                 response.raise_for_status()
                 content_type = response.headers.get("Content-Type", "")
                 body = _read_body(response)
-                if body is None:
-                    return None
-                return body, content_type, response.url
+                return Retrieved(body, content_type, response.url, response.status_code)
 
         except requests.exceptions.HTTPError as http_err:
             status = (
                 http_err.response.status_code
                 if http_err.response is not None
-                else "?"
+                else None
             )
+            final_url = http_err.response.url if http_err.response is not None else ""
             print(f"HTTP error occurred: {http_err} (Status: {status})")
+            return Retrieved(None, "", final_url, status)
         except requests.exceptions.Timeout:
             print("The request timed out.")
         except requests.exceptions.RequestException as err:
             print(f"Network or connection error: {err}")
 
-        return None
+        return Retrieved(None, "", "", None)
 
 
 def _read_body(response: requests.Response) -> bytes | None:

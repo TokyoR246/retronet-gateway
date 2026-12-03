@@ -6,9 +6,17 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
+from app.archives.wayback import (
+    WaybackArchiveProvider,
+    WaybackUnavailable,
+    capture_source,
+    is_wayback_url,
+)
 from app.cache.database import (
     get_data_dir,
     get_resource_by_url,
+    has_miss,
+    save_miss,
     save_page,
     save_resource,
 )
@@ -19,7 +27,7 @@ from app.renderer.rewrite import (
     rewrite_html_bytes,
     strip_archive_chrome_bytes,
 )
-from app.scheduler.manager import fetch_bytes
+from app.scheduler.manager import Retrieved, fetch_bytes
 
 _GENERIC_TYPES = {"", "application/octet-stream", "binary/octet-stream"}
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
@@ -67,25 +75,79 @@ def load_resource(
         print(f"Cached {('form submission' if verb == 'POST' else 'resource')}: {canon}")
         return _for_browser(*cached)
 
-    print(f"Fetching {('form submission' if verb == 'POST' else 'resource')}: {canon}")
-    request_type = _outbound_content_type(submission_type) if verb == "POST" else ""
-    fetched = fetch_bytes(canon, verb, payload, request_type)
-    if fetched is None:
+    if has_miss(cache_key):
+        print(f"Cached miss: {canon}")
         return None
 
-    body, header, final_url = fetched
-    base_url = canonical_url(final_url) or canon
-    content_type = _content_type(header, canon, body)
+    label = "form submission" if verb == "POST" else "resource"
+    print(f"Fetching {label}: {canon}")
+    request_type = _outbound_content_type(submission_type) if verb == "POST" else ""
+    fetched = fetch_bytes(canon, verb, payload, request_type)
+    if fetched.body is None:
+        try:
+            recovered = _from_wayback(canon, verb, fetched.status)
+        except WaybackUnavailable as err:
+            print(err)
+            return None
+        if recovered is None:
+            if fetched.status in {404, 410}:
+                save_miss(cache_key)
+                print(f"Remembering miss: {canon}")
+            return None
+        fetched = recovered
+
+    return _store_fetched(cache_key, canon, fetched)
+
+
+def _from_wayback(url: str, method: str, status: int | None) -> Retrieved | None:
+    if method != "GET" or status not in {404, 410}:
+        return None
+    if is_wayback_url(url):
+        return None
+
+    source = capture_source(url)
+    if source is None:
+        return None
+
+    when, original = source
+    print(f"Asking Wayback Machine about {original}")
+    raw_url = WaybackArchiveProvider().nearest_raw_url(original, when)
+    if raw_url is None:
+        print("No Wayback capture inside the timestamp window")
+        return None
+
+    print(f"Fetching Wayback capture: {raw_url}")
+    recovered = fetch_bytes(raw_url)
+    if recovered.body is None:
+        if recovered.status in {404, 410}:
+            return None
+        raise WaybackUnavailable("Wayback Machine capture could not be retrieved")
+
+    base_url = _replay_base(recovered.url, raw_url)
+    return recovered._replace(url=base_url)
+
+
+def _replay_base(final_url: str, requested_url: str) -> str:
+    final = canonical_url(final_url)
+    if final is not None and capture_source(final) is not None:
+        return final
+    return requested_url
+
+
+def _store_fetched(cache_key: str, requested_url: str, fetched: Retrieved) -> tuple[bytes, str]:
+    body = fetched.body or b""
+    source_url = canonical_url(fetched.url) or requested_url
+    content_type = _content_type(fetched.content_type, source_url, body)
     is_html = _media_type(content_type) in _HTML_TYPES
-    is_css = _is_css(content_type, canon)
+    is_css = _is_css(content_type, source_url)
     if is_css and _media_type(content_type) != "text/css":
         content_type = _as_css_type(content_type)
 
     try:
         if is_html:
-            body = rewrite_html_bytes(body, base_url)
+            body = rewrite_html_bytes(body, source_url)
         elif is_css:
-            body = rewrite_css_bytes(body, base_url)
+            body = rewrite_css_bytes(body, source_url)
     except (UnicodeError, ValueError) as err:
         print(f"Could not rewrite resource: {err}")
 
