@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 import os
+import socket
 from typing import NamedTuple
 from urllib.parse import urlparse
 
 import requests
+import urllib3.util.connection as urllib3_connection
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from app.scheduler.rate_limiter import RecurringTimer
 
 MAX_RESOURCE_BYTES = 32 * 1024 * 1024
+
+# Arquivo's replay service is answering 503 on IPv6 and 200 on IPv4.
+# Some devices like a Raspberry Pi prefer IPv6, so this ensures every
+# outbound fetch stays on IPv4. GATEWAY_IPV4=0 restores both.
+if os.getenv("GATEWAY_IPV4", "1").strip() != "0":
+    urllib3_connection.allowed_gai_family = lambda: socket.AF_INET
 
 
 class Retrieved(NamedTuple):
