@@ -7,8 +7,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from app.archives.wayback import (
+    ERA_END,
     WaybackArchiveProvider,
     WaybackUnavailable,
+    archival_url,
+    capture_in_era,
     capture_source,
     is_wayback_url,
 )
@@ -69,7 +72,8 @@ def load_resource(
         return None
 
     payload = submission if verb == "POST" else None
-    cache_key = _cache_key(canon, verb, payload)
+    fetch_url = archival_url(canon)
+    cache_key = _cache_key(fetch_url, verb, payload)
     cached = _read_cached(cache_key)
     if cached is not None:
         print(
@@ -82,12 +86,19 @@ def load_resource(
         return None
 
     label = "form submission" if verb == "POST" else "resource"
-    print(f"Fetching {label}: {canon}")
+    where = canon if fetch_url == canon else f"{canon} from the 1999 archive"
+    print(f"Fetching {label}: {where}")
     request_type = _outbound_content_type(submission_type) if verb == "POST" else ""
-    fetched = fetch_bytes(canon, verb, payload, request_type)
-    if fetched.body is None:
+    fetched = fetch_bytes(fetch_url, verb, payload, request_type)
+    if not _usable(fetched) and fetch_url != canon:
+        fetched = _fetch_era_capture(
+            cache_key, canon, verb, payload, request_type
+        )
+        if fetched is None:
+            return None
+    elif not _usable(fetched):
         try:
-            recovered = _from_wayback(canon, verb, fetched.status)
+            recovered = _from_wayback(fetch_url, verb, fetched.status)
         except WaybackUnavailable as err:
             print(err)
             return None
@@ -99,6 +110,41 @@ def load_resource(
         fetched = recovered
 
     return _store_fetched(cache_key, canon, fetched)
+
+
+def _usable(fetched: Retrieved) -> bool:
+    return fetched.body is not None and capture_in_era(fetched.url)
+
+
+def _fetch_era_capture(
+    cache_key: str,
+    original_url: str,
+    method: str,
+    payload: bytes | None,
+    request_type: str,
+) -> Retrieved | None:
+    """Latest pre-2000 capture when the direct Wayback URL missed the era."""
+    try:
+        raw = WaybackArchiveProvider().raw_url_before(original_url, ERA_END)
+    except WaybackUnavailable as err:
+        print(err)
+        return None
+
+    if raw is None:
+        save_miss(cache_key)
+        print(f"Remembering miss: {original_url}")
+        return None
+
+    print(f"Fetching era capture: {raw}")
+    fetched = fetch_bytes(raw, method, payload, request_type)
+    if _usable(fetched):
+        return fetched
+    if fetched.body is None and fetched.status not in {404, 410}:
+        return None
+
+    save_miss(cache_key)
+    print(f"Remembering miss: {original_url}")
+    return None
 
 
 def store_resource(url: str, content_type: str, body: bytes) -> Resource:

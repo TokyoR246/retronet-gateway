@@ -9,6 +9,10 @@ from app.scheduler.manager import fetch_items
 
 CDX_URL = "https://web.archive.org/cdx/search/cdx"
 _DEFAULT_WINDOW_DAYS = 90
+# The search engine asks Arquivo for pages up to 1999. Address-bar
+# visits use the same cutoff so a typed URL cannot come back as today's site.
+ERA_END = datetime(1999, 12, 31, 23, 59, 59)
+ERA_STAMP = "19991231235959"
 
 # A replay path ends in /<14 digit timestamp><optional modifier>/<original url>.
 # Modifiers look like id_ and im_.
@@ -43,6 +47,31 @@ def is_wayback_url(url: str) -> bool:
     return host == "archive.org" or host.endswith(".archive.org")
 
 
+def is_arquivo_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host == "arquivo.pt" or host.endswith(".arquivo.pt")
+
+
+def capture_in_era(url: str) -> bool:
+    found = capture_source(url)
+    if found is None:
+        return True
+    when, _original = found
+    return when <= ERA_END
+
+
+def archival_url(url: str) -> str:
+    """URL the gateway fetches for a page the vintage browser asked for.
+
+    Archive replay URLs are fetched as given. Any other address is asked of
+    the Wayback Machine as the raw capture closest to the end of 1999, which
+    keeps the browser off the live site.
+    """
+    if is_wayback_url(url) or is_arquivo_url(url):
+        return url
+    return f"https://web.archive.org/web/{ERA_STAMP}id_/{url}"
+
+
 class WaybackArchiveProvider:
     def nearest_raw_url(self, original_url: str, when: datetime) -> str | None:
         days = _window_days()
@@ -63,20 +92,39 @@ class WaybackArchiveProvider:
                 "limit": "1",
             },
         )
-        if not isinstance(rows, list):
-            raise WaybackUnavailable("Wayback Machine lookup failed")
+        found = _capture_from_rows(rows)
+        if found is None:
+            return None
+        timestamp, original = found
+        return f"https://web.archive.org/web/{timestamp}id_/{original}"
 
-        for row in rows:
-            if not isinstance(row, list) or len(row) < 3:
-                continue
-            timestamp, original, status = row[0], row[1], row[2]
-            if timestamp == "timestamp" or status != "200":
-                continue
-            if not isinstance(timestamp, str) or not isinstance(original, str):
-                continue
-            return f"https://web.archive.org/web/{timestamp}id_/{original}"
-
-        return None
+    def raw_url_before(self, original_url: str, before: datetime) -> str | None:
+        rows = fetch_items(
+            CDX_URL,
+            {
+                "url": _lookup_url(original_url),
+                "from": "19900101000000",
+                "to": _stamp(before),
+                "output": "json",
+                "fl": "timestamp,original,statuscode",
+                "filter": "statuscode:200",
+                "matchType": "exact",
+                "closest": _stamp(before),
+                "sort": "closest",
+                "limit": "1",
+            },
+        )
+        found = _capture_from_rows(rows)
+        if found is None:
+            return None
+        timestamp, original = found
+        try:
+            when = datetime.strptime(timestamp, "%Y%m%d%H%M%S")
+        except ValueError:
+            return None
+        if when > before:
+            return None
+        return f"https://web.archive.org/web/{timestamp}id_/{original}"
 
 
 def _window_days() -> int:
@@ -88,6 +136,23 @@ def _window_days() -> int:
     if days < 0:
         return _DEFAULT_WINDOW_DAYS
     return days
+
+
+def _capture_from_rows(rows: object) -> tuple[str, str] | None:
+    if not isinstance(rows, list):
+        raise WaybackUnavailable("Wayback Machine lookup failed")
+
+    for row in rows:
+        if not isinstance(row, list) or len(row) < 3:
+            continue
+        timestamp, original, status = row[0], row[1], row[2]
+        if timestamp == "timestamp" or status != "200":
+            continue
+        if not isinstance(timestamp, str) or not isinstance(original, str):
+            continue
+        return timestamp, original
+
+    return None
 
 
 def _stamp(value: datetime) -> str:

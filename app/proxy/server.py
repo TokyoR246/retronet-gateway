@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import time
+from collections.abc import Awaitable, Callable
 from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import urlencode
@@ -25,6 +27,19 @@ IMAGES = (
 
 routes = web.RouteTableDef()
 engine = SearchEngine()
+
+# Names that serve the gateway itself. home.netscape.com and
+# home.microsoft.com are the pages Netscape 4 and IE 4 open on startup.
+_GATEWAY_NAMES = frozenset(
+    {
+        "google.com",
+        "www.google.com",
+        "localhost",
+        "home.netscape.com",
+        "home.microsoft.com",
+    }
+)
+_Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 
 @routes.get("/")
@@ -71,7 +86,41 @@ async def replay(request: web.Request) -> web.Response:
         return web.Response(
             status=400, text="Missing or invalid url", content_type="text/plain"
         )
+    return await _archived_response(request, target)
 
+
+@web.middleware
+async def dispatch_browser(
+    request: web.Request, handler: _Handler
+) -> web.StreamResponse:
+    # /replay is how rewritten pages load the next file, on whichever host
+    # the browser still has in the address bar. Gateway names serve the
+    # custom search engine page. Every other name is an archived site.
+    if request.path == "/replay" or _is_gateway_host(request.host):
+        return await handler(request)
+    if request.method not in {"GET", "POST"}:
+        return web.Response(
+            status=405, text="Method not allowed", content_type="text/plain"
+        )
+
+    target = _browser_url(request)
+    if target is None:
+        return web.Response(
+            status=400, text="Missing or invalid url", content_type="text/plain"
+        )
+    return await _archived_response(request, target)
+
+
+def create_app() -> web.Application:
+    app = web.Application(middlewares=[dispatch_browser])
+    app.add_routes(routes)
+    app.router.add_static("/images/", IMAGES)
+    app.router.add_get("/{tail:.*}", landing)
+    print("Web app started")
+    return app
+
+
+async def _archived_response(request: web.Request, target: str) -> web.Response:
     method = "GET"
     submission = None
     submission_type = ""
@@ -110,12 +159,52 @@ async def replay(request: web.Request) -> web.Response:
     return _resource_response(body, content_type)
 
 
-def create_app() -> web.Application:
-    app = web.Application()
-    app.add_routes(routes)
-    app.router.add_static("/images/", IMAGES)
-    print("Web app started")
-    return app
+def _is_gateway_host(value: str) -> bool:
+    host = _hostname(value)
+    if not host:
+        return False
+    if host in _gateway_names():
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _gateway_names() -> set[str]:
+    names = set(_GATEWAY_NAMES)
+    extra = os.getenv("GATEWAY_HOSTS", "")
+    for item in extra.split(","):
+        host = _hostname(item)
+        if host:
+            names.add(host)
+    return names
+
+
+def _hostname(value: str) -> str:
+    host = value.strip().lower().rstrip(".")
+    if host.startswith("[") and "]" in host:
+        return host[1 : host.index("]")]
+    if host.count(":") == 1:
+        name, port = host.split(":", 1)
+        if port.isdigit():
+            return name
+    return host
+
+
+def _browser_url(request: web.Request) -> str | None:
+    host = _hostname(request.host)
+    if not host or any(char.isspace() for char in host):
+        return None
+
+    path = request.rel_url.path or "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    url = f"http://{host}{path}"
+    if request.rel_url.query_string:
+        url = f"{url}?{request.rel_url.query_string}"
+    return canonical_url(url)
 
 
 def _clamp(value: float, min_value: float, max_value: float) -> float:
