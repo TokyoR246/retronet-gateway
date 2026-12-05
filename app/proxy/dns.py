@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import os
 import socket
 import threading
@@ -78,17 +77,11 @@ def start_dns() -> None:
         return
 
     ip = advertised_ip()
-    if ip is None:
-        print(
-            "DNS is not running. Set GATEWAY_IP to this machine's LAN address "
-            "so a vintage computer can use it as its DNS server."
-        )
-        return
-
     port = _dns_port()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sees_destination = _request_destination(sock)
         sock.bind(("0.0.0.0", port))
     except OSError as err:
         sock.close()
@@ -98,16 +91,39 @@ def start_dns() -> None:
         )
         return
 
-    address = socket.inet_aton(ip)
+    # The address of the default route can be a second network the vintage
+    # computer cannot reach.
+    fallback = socket.inet_aton(ip) if ip is not None else None
+    if not sees_destination and fallback is None:
+        sock.close()
+        print(
+            "DNS is not running. Set GATEWAY_IP to this machine's LAN address "
+            "so a vintage computer can use it as its DNS server."
+        )
+        return
 
     def serve() -> None:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(
-            loop.create_datagram_endpoint(lambda: _Sinkhole(address), sock=sock)
-        )
-        print(f"DNS is sending every name to {ip}")
-        loop.run_forever()
+        if sees_destination:
+            print(
+                f"DNS is answering on UDP port {port} with the address each query used."
+            )
+        else:
+            print(f"DNS is sending every name to {ip}")
+        while True:
+            try:
+                data, ancdata, _flags, addr = sock.recvmsg(4096, 256)
+            except OSError:
+                return
+            target = _destination_address(ancdata) or fallback
+            if target is None:
+                continue
+            reply = dns_response(data, target)
+            if reply is None:
+                continue
+            try:
+                sock.sendto(reply, addr)
+            except OSError:
+                continue
 
     threading.Thread(target=serve, name="retronet-dns", daemon=True).start()
 
@@ -152,18 +168,43 @@ def _question(packet: bytes) -> tuple[int, int, int, bytes] | None:
     return flags, qtype, qclass, packet[12 : offset + 4]
 
 
-class _Sinkhole(asyncio.DatagramProtocol):
-    def __init__(self, address: bytes) -> None:
-        self._address = address
-        self.transport: asyncio.DatagramTransport | None = None
+def _request_destination(sock: socket.socket) -> bool:
+    options = []
+    if hasattr(socket, "IP_PKTINFO"):
+        options.append((socket.SOL_IP, socket.IP_PKTINFO))
+    if hasattr(socket, "IP_RECVDSTADDR"):
+        options.append((socket.IPPROTO_IP, socket.IP_RECVDSTADDR))
+    for level, name in options:
+        try:
+            sock.setsockopt(level, name, 1)
+            return True
+        except OSError:
+            continue
+    return False
 
-    def connection_made(self, transport: asyncio.DatagramTransport) -> None:
-        self.transport = transport
 
-    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
-        if self.transport is None:
-            return
-        reply = dns_response(data, self._address)
-        if reply is None:
-            return
-        self.transport.sendto(reply, addr)
+def _destination_address(ancdata: object) -> bytes | None:
+    if not isinstance(ancdata, list | tuple):
+        return None
+    for item in ancdata:
+        if not isinstance(item, tuple) or len(item) != 3:
+            continue
+        _level, kind, data = item
+        if not isinstance(data, bytes):
+            continue
+        pktinfo = getattr(socket, "IP_PKTINFO", None)
+        if kind == pktinfo and len(data) >= 12:
+            # in_pktinfo: ifindex, local address, header destination.
+            dest = data[8:12]
+            local = data[4:8]
+            chosen = dest if _routable(dest) else local
+            if _routable(chosen):
+                return chosen
+        recvdst = getattr(socket, "IP_RECVDSTADDR", None)
+        if kind == recvdst and len(data) >= 4 and _routable(data[:4]):
+            return data[:4]
+    return None
+
+
+def _routable(address: bytes) -> bool:
+    return address not in {b"\x00" * 4, b"\xff" * 4}
