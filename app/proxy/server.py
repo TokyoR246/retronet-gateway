@@ -27,10 +27,6 @@ routes = web.RouteTableDef()
 engine = SearchEngine()
 
 
-def _clamp(value: float, min_value: float, max_value: float) -> float:
-    return max(min_value, min(value, max_value))
-
-
 @routes.get("/")
 async def landing(request: web.Request) -> web.Response:
     return web.Response(
@@ -65,44 +61,6 @@ async def handle_search(request: web.Request) -> web.Response:
         html = engine.return_no_results(query_metadata)
 
     return web.Response(text=html.getvalue(), content_type="text/html")
-
-
-def _submitted_query(request: web.Request) -> str:
-    pairs = []
-    skipped_target = False
-
-    for key, value in request.query.items():
-        if key == "url" and not skipped_target:
-            skipped_target = True
-            continue
-        pairs.append((key, value))
-
-    return urlencode(pairs)
-
-
-def _replay_target(request: web.Request) -> str | None:
-    canon = canonical_url(request.query.get("url", ""))
-    if canon is None:
-        return None
-
-    submitted = _submitted_query(request)
-    if not submitted:
-        return canon
-
-    return canonical_url(append_query(canon, submitted))
-
-
-def _resource_response(body: bytes, content_type: str) -> web.Response:
-    media = content_type.split(";", 1)[0].strip().lower()
-    headers = {"Content-Type": content_type}
-    if media in {"text/html", "application/xhtml+xml"}:
-        headers["Cache-Control"] = "no-cache"
-        headers["Pragma"] = "no-cache"
-    else:
-        headers["Cache-Control"] = "public, max-age=86400"
-        headers["Expires"] = formatdate(time.time() + 86400, usegmt=True)
-
-    return web.Response(body=body, headers=headers)
 
 
 @routes.get("/replay")
@@ -158,3 +116,45 @@ def create_app() -> web.Application:
     app.router.add_static("/images/", IMAGES)
     print("Web app started")
     return app
+
+
+def _clamp(value: float, min_value: float, max_value: float) -> float:
+    return max(min_value, min(value, max_value))
+
+
+def _submitted_query(request: web.Request) -> str:
+    pairs = []
+    skipped_target = False
+
+    for key, value in request.query.items():
+        if key == "url" and not skipped_target:
+            skipped_target = True
+            continue
+        pairs.append((key, value))
+
+    return urlencode(pairs)
+
+
+def _replay_target(request: web.Request) -> str | None:
+    canon = canonical_url(request.query.get("url", ""))
+    if canon is None:
+        return None
+
+    submitted = _submitted_query(request)
+    if not submitted:
+        return canon
+
+    return canonical_url(append_query(canon, submitted))
+
+
+def _resource_response(body: bytes, content_type: str) -> web.Response:
+    media = content_type.split(";", 1)[0].strip().lower()
+    headers = {"Content-Type": content_type}
+    if media in {"text/html", "application/xhtml+xml"}:
+        headers["Cache-Control"] = "no-cache"
+        headers["Pragma"] = "no-cache"
+    else:
+        headers["Cache-Control"] = "public, max-age=86400"
+        headers["Expires"] = formatdate(time.time() + 86400, usegmt=True)
+
+    return web.Response(body=body, headers=headers)

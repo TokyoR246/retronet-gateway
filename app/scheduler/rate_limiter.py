@@ -15,29 +15,6 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-class Job:
-    def __init__(
-        self,
-        func: Callable[P, R],
-        *args: P.args,
-        **kwargs: P.kwargs,
-    ) -> None:
-        self.func = func
-        self.created = datetime.now()
-        self.args = args
-        self.kwargs = kwargs
-
-    def invoke(self) -> R:
-        return self.func(*self.args, **self.kwargs)
-
-
-class Ticket:
-    def __init__(self, job: Job) -> None:
-        self.job = job
-        self.started = threading.Event()
-        self.future: Future = Future()
-
-
 class RecurringTimer(threading.Thread):
     def __init__(self, name: str, interval: float) -> None:
         super().__init__(daemon=True)
@@ -114,3 +91,26 @@ class RecurringTimer(threading.Thread):
         waiting = self._queue.qsize()
         stamp = datetime.now().strftime("%H:%M:%S")
         print(f"{stamp} {self.name} send {gap} waiting {waiting} {target}")
+
+
+class Job:
+    def __init__(
+        self,
+        func: Callable[P, R],
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> None:
+        self.func = func
+        self.created = datetime.now()
+        self.args = args
+        self.kwargs = kwargs
+
+    def invoke(self) -> R:
+        return self.func(*self.args, **self.kwargs)
+
+
+class Ticket:
+    def __init__(self, job: Job) -> None:
+        self.job = job
+        self.started = threading.Event()
+        self.future: Future = Future()

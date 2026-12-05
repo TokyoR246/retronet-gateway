@@ -20,43 +20,6 @@ class Retrieved(NamedTuple):
     status: int | None
 
 
-def _interval(env_name: str) -> float:
-    raw = os.getenv(env_name) or os.getenv("REQ_QUEUE_INTERVAL", "3")
-    try:
-        value = float(raw)
-    except ValueError:
-        return 3.0
-    if value < 0:
-        return 3.0
-    return value
-
-
-arquivo_limiter = RecurringTimer("arquivo", _interval("ARQUIVO_QUEUE_INTERVAL"))
-wayback_limiter = RecurringTimer("wayback", _interval("WAYBACK_QUEUE_INTERVAL"))
-default_limiter = RecurringTimer("other", _interval("REQ_QUEUE_INTERVAL"))
-arquivo_limiter.start()
-wayback_limiter.start()
-default_limiter.start()
-
-
-def _http_budget() -> float:
-    try:
-        connect = float(os.getenv("CONNECT_TIMEOUT", "3.05"))
-        read = float(os.getenv("READ_TIMEOUT", "20"))
-    except ValueError:
-        connect, read = 3.05, 20.0
-    return connect + read + 2
-
-
-def _limiter_for(url: str) -> RecurringTimer:
-    host = (urlparse(url).hostname or "").lower()
-    if host == "arquivo.pt" or host.endswith(".arquivo.pt"):
-        return arquivo_limiter
-    if host == "archive.org" or host.endswith(".archive.org"):
-        return wayback_limiter
-    return default_limiter
-
-
 def create_session() -> requests.Session:
     session = requests.Session()
 
@@ -100,6 +63,35 @@ def fetch_bytes(
     if not isinstance(loaded, Retrieved):
         return Retrieved(None, "", "", None)
     return loaded
+
+
+def _interval(env_name: str) -> float:
+    raw = os.getenv(env_name) or os.getenv("REQ_QUEUE_INTERVAL", "3")
+    try:
+        value = float(raw)
+    except ValueError:
+        return 3.0
+    if value < 0:
+        return 3.0
+    return value
+
+
+def _http_budget() -> float:
+    try:
+        connect = float(os.getenv("CONNECT_TIMEOUT", "3.05"))
+        read = float(os.getenv("READ_TIMEOUT", "20"))
+    except ValueError:
+        connect, read = 3.05, 20.0
+    return connect + read + 2
+
+
+def _limiter_for(url: str) -> RecurringTimer:
+    host = (urlparse(url).hostname or "").lower()
+    if host == "arquivo.pt" or host.endswith(".arquivo.pt"):
+        return arquivo_limiter
+    if host == "archive.org" or host.endswith(".archive.org"):
+        return wayback_limiter
+    return default_limiter
 
 
 def _fetch_items(url: str, query_params: dict) -> dict | list | None:
@@ -183,3 +175,11 @@ def _read_body(response: requests.Response) -> bytes | None:
         chunks.append(chunk)
 
     return b"".join(chunks)
+
+
+arquivo_limiter = RecurringTimer("arquivo", _interval("ARQUIVO_QUEUE_INTERVAL"))
+wayback_limiter = RecurringTimer("wayback", _interval("WAYBACK_QUEUE_INTERVAL"))
+default_limiter = RecurringTimer("other", _interval("REQ_QUEUE_INTERVAL"))
+arquivo_limiter.start()
+wayback_limiter.start()
+default_limiter.start()

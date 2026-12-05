@@ -77,49 +77,6 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
-def _capture_from_row(
-    capture_id: int,
-    query_id: int,
-    title: str,
-    url: str,
-    timestamp: str,
-    snippet: str,
-) -> Capture:
-    return Capture.from_dict(
-        {
-            "capture_id": capture_id,
-            "query_id": query_id,
-            "title": title,
-            "url": url,
-            "timestamp": timestamp,
-            "snippet": snippet,
-        }
-    )
-
-
-def _load_captures(cursor: sqlite3.Cursor, query_id: int) -> list[Capture]:
-    cursor.execute(
-        """
-        SELECT id, query_id, title, url, timestamp, snippet
-        FROM archived_captures
-        WHERE query_id = ?
-        ORDER BY id
-        """,
-        (query_id,),
-    )
-    return [
-        _capture_from_row(
-            row["id"],
-            row["query_id"],
-            row["title"],
-            row["url"],
-            row["timestamp"],
-            row["snippet"],
-        )
-        for row in cursor.fetchall()
-    ]
-
-
 def initialize_database() -> None:
     conn = get_connection()
 
@@ -131,60 +88,6 @@ def initialize_database() -> None:
 
     finally:
         conn.close()
-
-
-def _save_query_row(cursor: sqlite3.Cursor, query: str) -> int:
-    cursor.execute(
-        "INSERT INTO archived_queries (query) VALUES (?) ON CONFLICT(query) DO NOTHING",
-        (query,),
-    )
-    cursor.execute(
-        "SELECT id FROM archived_queries WHERE query = ?",
-        (query,),
-    )
-    return cursor.fetchone()["id"]
-
-
-def _insert_captures(
-    cursor: sqlite3.Cursor, query_id: int, captures: list[Capture]
-) -> list[Capture]:
-    saved = []
-
-    for capture in captures:
-        cursor.execute(
-            """
-            INSERT INTO archived_captures (
-                query_id, title, url, timestamp, snippet
-            )
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(query_id, url) DO UPDATE SET
-                title = excluded.title,
-                timestamp = excluded.timestamp,
-                snippet = excluded.snippet
-            RETURNING id
-            """,
-            (
-                query_id,
-                capture.title,
-                capture.url,
-                capture.timestamp.isoformat(),
-                capture.snippet,
-            ),
-        )
-        capture_id = cursor.fetchone()["id"]
-
-        saved.append(
-            Capture(
-                capture_id=capture_id,
-                query_id=query_id,
-                title=capture.title,
-                url=capture.url,
-                timestamp=capture.timestamp,
-                snippet=capture.snippet,
-            )
-        )
-
-    return saved
 
 
 def save_query(query: str) -> int:
@@ -256,20 +159,6 @@ def save_page(url: str, resource_id: int | None = None) -> int:
         conn.close()
 
     return page_id
-
-
-def _resource_from_row(row: sqlite3.Row) -> Resource:
-    return Resource.from_dict(
-        {
-            "resource_id": row["id"],
-            "url": row["url"],
-            "content_type": row["content_type"],
-            "sha256": row["sha256"],
-            "size": row["size"],
-            "path": row["path"],
-            "fetched_at": row["fetched_at"],
-        }
-    )
 
 
 def save_resource(
@@ -517,16 +406,6 @@ def get_capture_by_id(id: int) -> Capture | None:
     return capture
 
 
-def _page_from_row(row: sqlite3.Row) -> Page:
-    return Page.from_dict(
-        {
-            "page_id": row["id"],
-            "url": row["url"],
-            "resource_id": row["resource_id"],
-        }
-    )
-
-
 def get_pages() -> list[Page]:
     conn = get_connection()
 
@@ -589,3 +468,124 @@ def get_page_by_url(url: str) -> Page | None:
         conn.close()
 
     return get_page_by_id(page_id)
+
+
+def _capture_from_row(
+    capture_id: int,
+    query_id: int,
+    title: str,
+    url: str,
+    timestamp: str,
+    snippet: str,
+) -> Capture:
+    return Capture.from_dict(
+        {
+            "capture_id": capture_id,
+            "query_id": query_id,
+            "title": title,
+            "url": url,
+            "timestamp": timestamp,
+            "snippet": snippet,
+        }
+    )
+
+
+def _load_captures(cursor: sqlite3.Cursor, query_id: int) -> list[Capture]:
+    cursor.execute(
+        """
+        SELECT id, query_id, title, url, timestamp, snippet
+        FROM archived_captures
+        WHERE query_id = ?
+        ORDER BY id
+        """,
+        (query_id,),
+    )
+    return [
+        _capture_from_row(
+            row["id"],
+            row["query_id"],
+            row["title"],
+            row["url"],
+            row["timestamp"],
+            row["snippet"],
+        )
+        for row in cursor.fetchall()
+    ]
+
+
+def _save_query_row(cursor: sqlite3.Cursor, query: str) -> int:
+    cursor.execute(
+        "INSERT INTO archived_queries (query) VALUES (?) ON CONFLICT(query) DO NOTHING",
+        (query,),
+    )
+    cursor.execute(
+        "SELECT id FROM archived_queries WHERE query = ?",
+        (query,),
+    )
+    return cursor.fetchone()["id"]
+
+
+def _insert_captures(
+    cursor: sqlite3.Cursor, query_id: int, captures: list[Capture]
+) -> list[Capture]:
+    saved = []
+
+    for capture in captures:
+        cursor.execute(
+            """
+            INSERT INTO archived_captures (
+                query_id, title, url, timestamp, snippet
+            )
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(query_id, url) DO UPDATE SET
+                title = excluded.title,
+                timestamp = excluded.timestamp,
+                snippet = excluded.snippet
+            RETURNING id
+            """,
+            (
+                query_id,
+                capture.title,
+                capture.url,
+                capture.timestamp.isoformat(),
+                capture.snippet,
+            ),
+        )
+        capture_id = cursor.fetchone()["id"]
+
+        saved.append(
+            Capture(
+                capture_id=capture_id,
+                query_id=query_id,
+                title=capture.title,
+                url=capture.url,
+                timestamp=capture.timestamp,
+                snippet=capture.snippet,
+            )
+        )
+
+    return saved
+
+
+def _resource_from_row(row: sqlite3.Row) -> Resource:
+    return Resource.from_dict(
+        {
+            "resource_id": row["id"],
+            "url": row["url"],
+            "content_type": row["content_type"],
+            "sha256": row["sha256"],
+            "size": row["size"],
+            "path": row["path"],
+            "fetched_at": row["fetched_at"],
+        }
+    )
+
+
+def _page_from_row(row: sqlite3.Row) -> Page:
+    return Page.from_dict(
+        {
+            "page_id": row["id"],
+            "url": row["url"],
+            "resource_id": row["resource_id"],
+        }
+    )

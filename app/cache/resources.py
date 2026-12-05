@@ -72,7 +72,9 @@ def load_resource(
     cache_key = _cache_key(canon, verb, payload)
     cached = _read_cached(cache_key)
     if cached is not None:
-        print(f"Cached {('form submission' if verb == 'POST' else 'resource')}: {canon}")
+        print(
+            f"Cached {('form submission' if verb == 'POST' else 'resource')}: {canon}"
+        )
         return _for_browser(*cached)
 
     if has_miss(cache_key):
@@ -97,6 +99,21 @@ def load_resource(
         fetched = recovered
 
     return _store_fetched(cache_key, canon, fetched)
+
+
+def store_resource(url: str, content_type: str, body: bytes) -> Resource:
+    digest = hashlib.sha256(body).hexdigest()
+    relative = f"resources/{digest[:2]}/{digest}"
+    destination = get_data_dir() / relative
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    _write_atomic(destination, body)
+    return save_resource(
+        url=url,
+        content_type=content_type,
+        sha256=digest,
+        size=len(body),
+        path=relative,
+    )
 
 
 def _from_wayback(url: str, method: str, status: int | None) -> Retrieved | None:
@@ -134,7 +151,9 @@ def _replay_base(final_url: str, requested_url: str) -> str:
     return requested_url
 
 
-def _store_fetched(cache_key: str, requested_url: str, fetched: Retrieved) -> tuple[bytes, str]:
+def _store_fetched(
+    cache_key: str, requested_url: str, fetched: Retrieved
+) -> tuple[bytes, str]:
     body = fetched.body or b""
     source_url = canonical_url(fetched.url) or requested_url
     content_type = _content_type(fetched.content_type, source_url, body)
@@ -174,21 +193,6 @@ def _cache_key(url: str, method: str, body: bytes | None) -> str:
 
 def _outbound_content_type(header: str) -> str:
     return _sanitize_content_type(header) or "application/x-www-form-urlencoded"
-
-
-def store_resource(url: str, content_type: str, body: bytes) -> Resource:
-    digest = hashlib.sha256(body).hexdigest()
-    relative = f"resources/{digest[:2]}/{digest}"
-    destination = get_data_dir() / relative
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(destination, body)
-    return save_resource(
-        url=url,
-        content_type=content_type,
-        sha256=digest,
-        size=len(body),
-        path=relative,
-    )
 
 
 def _read_cached(url: str) -> tuple[bytes, str] | None:

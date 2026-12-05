@@ -14,7 +14,7 @@ class Capture:
     snippet: str
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Capture":
+    def from_dict(cls, data: dict) -> Capture:
         timestamp = data["timestamp"]
         if isinstance(timestamp, str):
             timestamp = datetime.fromisoformat(timestamp)
@@ -29,7 +29,7 @@ class Capture:
         )
 
     @classmethod
-    def from_provider(cls, data: dict) -> "Capture":
+    def from_provider(cls, data: dict) -> Capture:
         return cls(
             capture_id=None,
             query_id=None,
@@ -57,7 +57,7 @@ class Query:
     captures: list[Capture]
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Query":
+    def from_dict(cls, data: dict) -> Query:
         return cls(
             query_id=data["query_id"],
             query=data["query"],
@@ -79,7 +79,7 @@ class Page:
     resource_id: int | None = None
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Page":
+    def from_dict(cls, data: dict) -> Page:
         return cls(
             page_id=data["page_id"],
             url=data["url"],
@@ -105,7 +105,7 @@ class Resource:
     fetched_at: datetime
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Resource":
+    def from_dict(cls, data: dict) -> Resource:
         fetched_at = data["fetched_at"]
         if isinstance(fetched_at, str):
             fetched_at = datetime.fromisoformat(fetched_at)

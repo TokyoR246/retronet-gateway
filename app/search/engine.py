@@ -1,7 +1,3 @@
-# In the future, order the results by relevance, quality,
-# freshness, and context like location, similar to Google.
-# For now, just report what gets returned by the provider's API.
-
 import io
 import os
 import re
@@ -22,92 +18,11 @@ P = ParamSpec("P")
 R = TypeVar("R")
 
 
-def _format(template: str, **kwargs) -> str:
-    def replace_match(match):
-        key = match.group(1)
-        return str(kwargs[key]) if key in kwargs else match.group(0)
-
-    return re.sub(r"\$([a-zA-Z0-9_]+)\$", replace_match, template)
-
-
-def _substitute_values(buffer: io.StringIO, substitutions: dict) -> io.StringIO:
-    substituted = _format(buffer.getvalue(), **substitutions)
-
-    file_stream = io.StringIO()
-    file_stream.write(substituted)
-    file_stream.seek(0)
-    return file_stream
-
-
-def _get_file_as_buffer(file_path: Path):
-    return io.StringIO(file_path.read_text(encoding="utf-8"))
-
-
-def _get_elapsed(
-    func: Callable[P, R], *args: P.args, **kwargs: P.kwargs
-) -> tuple[float, R]:
-    start = time.perf_counter()
-    return_data = func(*args, **kwargs)
-    elapsed = time.perf_counter() - start
-    return elapsed, return_data
-
-
-def _split_into_thirds_by_word(text: str) -> str:
-    n = len(text)
-    if n < 3:
-        return text
-
-    first_break = text.find(" ", n // 3)
-    second_break = text.find(" ", (2 * n) // 3)
-
-    if first_break == -1 or second_break == -1 or first_break == second_break:
-        third = n // 3
-        return f"{text[:third]}\n{text[third : 2 * third]}\n{text[2 * third :]}"
-
-    return (
-        f"{text[:first_break]}<br>"
-        f"{text[first_break + 1 : second_break]}<br>"
-        f"{text[second_break + 1 :]}"
-    )
-
-
-def _format_snippet(snippet: str) -> str:
-    snippet = _split_into_thirds_by_word(snippet)
-    snippet = snippet.replace("<em>", "<b>")
-    snippet = snippet.replace("</em>", "</b>")
-    return snippet
-
-
-def _is_url(text: str) -> bool:
-    if not isinstance(text, str):
-        return False
-
-    text = text.strip()
-    if " " in text:
-        return False
-
-    if not text.startswith(("http://", "https://")):
-        text = "https://" + text
-
-    try:
-        result = urlparse(text)
-        has_domain = "." in result.netloc and not result.netloc.startswith(".")
-        return result.scheme in ("http", "https") and has_domain
-    except ValueError:
-        return False
-
-
-def _url_to_words(url: str) -> str:
-    if not isinstance(url, str):
-        return ""
-
-    cleaned = re.sub(r"^(https?:)?//", "", url.strip(), flags=re.IGNORECASE)
-    cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", cleaned)
-    return cleaned.strip()
-
-
 class SearchEngine:
     def perform_query(self, query: str) -> tuple[QueryMetadata, list[Capture]]:
+        # In the future, order the results by relevance, quality,
+        # freshness, and context like location, similar to Google.
+        # For now, just report what gets returned by the provider's API.
         query = query.strip().lower()
 
         if _is_url(query):
@@ -220,3 +135,87 @@ class SearchEngine:
         return _get_file_as_buffer(
             TEMPLATES / "se_2000" / "components" / "landing.html"
         )
+
+
+def _format(template: str, **kwargs) -> str:
+    def replace_match(match):
+        key = match.group(1)
+        return str(kwargs[key]) if key in kwargs else match.group(0)
+
+    return re.sub(r"\$([a-zA-Z0-9_]+)\$", replace_match, template)
+
+
+def _substitute_values(buffer: io.StringIO, substitutions: dict) -> io.StringIO:
+    substituted = _format(buffer.getvalue(), **substitutions)
+
+    file_stream = io.StringIO()
+    file_stream.write(substituted)
+    file_stream.seek(0)
+    return file_stream
+
+
+def _get_file_as_buffer(file_path: Path):
+    return io.StringIO(file_path.read_text(encoding="utf-8"))
+
+
+def _get_elapsed(
+    func: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+) -> tuple[float, R]:
+    start = time.perf_counter()
+    return_data = func(*args, **kwargs)
+    elapsed = time.perf_counter() - start
+    return elapsed, return_data
+
+
+def _split_into_thirds_by_word(text: str) -> str:
+    n = len(text)
+    if n < 3:
+        return text
+
+    first_break = text.find(" ", n // 3)
+    second_break = text.find(" ", (2 * n) // 3)
+
+    if first_break == -1 or second_break == -1 or first_break == second_break:
+        third = n // 3
+        return f"{text[:third]}\n{text[third : 2 * third]}\n{text[2 * third :]}"
+
+    return (
+        f"{text[:first_break]}<br>"
+        f"{text[first_break + 1 : second_break]}<br>"
+        f"{text[second_break + 1 :]}"
+    )
+
+
+def _format_snippet(snippet: str) -> str:
+    snippet = _split_into_thirds_by_word(snippet)
+    snippet = snippet.replace("<em>", "<b>")
+    snippet = snippet.replace("</em>", "</b>")
+    return snippet
+
+
+def _is_url(text: str) -> bool:
+    if not isinstance(text, str):
+        return False
+
+    text = text.strip()
+    if " " in text:
+        return False
+
+    if not text.startswith(("http://", "https://")):
+        text = "https://" + text
+
+    try:
+        result = urlparse(text)
+        has_domain = "." in result.netloc and not result.netloc.startswith(".")
+        return result.scheme in ("http", "https") and has_domain
+    except ValueError:
+        return False
+
+
+def _url_to_words(url: str) -> str:
+    if not isinstance(url, str):
+        return ""
+
+    cleaned = re.sub(r"^(https?:)?//", "", url.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", cleaned)
+    return cleaned.strip()

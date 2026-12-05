@@ -35,17 +35,11 @@ _BASE_RE = re.compile(
     r'(?:"(?P<double>[^"]*)"|\'(?P<single>[^\']*)\'|(?P<bare>[^\s<>"\']+))'
 )
 
-_CSS_URL_RE = re.compile(
-    r"""(?is)url\(\s*(?P<q>["']?)(?P<url>.*?)(?P=q)\s*\)"""
-)
+_CSS_URL_RE = re.compile(r"""(?is)url\(\s*(?P<q>["']?)(?P<url>.*?)(?P=q)\s*\)""")
 
-_CSS_IMPORT_RE = re.compile(
-    r"""(?is)@import\s+(?P<q>["'])(?P<url>.*?)(?P=q)"""
-)
+_CSS_IMPORT_RE = re.compile(r"""(?is)@import\s+(?P<q>["'])(?P<url>.*?)(?P=q)""")
 
-_REFRESH_RE = re.compile(
-    r"(?i)(^.*?\burl\s*=\s*)(?P<q>[\"']?)(?P<url>.+?)(?P=q)\s*$"
-)
+_REFRESH_RE = re.compile(r"(?i)(^.*?\burl\s*=\s*)(?P<q>[\"']?)(?P<url>.+?)(?P=q)\s*$")
 
 # Replay URLs embed the original URL, so "http://" sits inside the path.
 # urllib.parse.urljoin drops that empty segment when it resolves a relative
@@ -64,9 +58,7 @@ _BASE_TAG_RE = re.compile(r"(?i)<base\b[^>]*>")
 
 # Arquivo's pywb replay inserts this block, including wombat.js.
 # Netscape 4 and IE 4 fail those scripts and pop an error dialog.
-_WB_INSERT_RE = re.compile(
-    r"(?is)<!--\s*WB Insert\s*-->.*?<!--\s*End WB Insert\s*-->"
-)
+_WB_INSERT_RE = re.compile(r"(?is)<!--\s*WB Insert\s*-->.*?<!--\s*End WB Insert\s*-->")
 _WOMBAT_SCRIPT_RE = re.compile(
     r"""(?is)<script\b[^>]*\bsrc\s*=\s*(?:"[^"]*wombat\.js[^"]*"|'[^']*wombat\.js[^']*'|[^\s>]*wombat\.js[^\s>]*)[^>]*>\s*</script>"""
 )
@@ -108,35 +100,6 @@ def resolve_url(base_url: str, ref: str) -> str:
         return prefix + urljoin(original, value)
 
     return urljoin(base_url, value)
-
-
-def _is_already_archived(url: str, base_url: str) -> bool:
-    if urlparse(url).netloc == urlparse(base_url).netloc:
-        return True
-    return _split_embedded_archive_url(url) is not None
-
-
-def _is_archive_path(url: str) -> bool:
-    path = urlparse(url).path
-    if _EMBEDDED_URL_RE.search(path):
-        return True
-    lowered = path.lower()
-    if lowered.startswith(("/wayback/", "/noframe/")):
-        return True
-    return re.match(r"/web/\d{4,}", lowered) is not None
-
-
-def _split_embedded_archive_url(url: str) -> tuple[str, str] | None:
-    parsed = urlparse(url)
-    match = _EMBEDDED_URL_RE.search(parsed.path)
-    if match is None:
-        return None
-
-    prefix = f"{parsed.scheme}://{parsed.netloc}{parsed.path[: match.start()]}"
-    original = parsed.path[match.start() :]
-    if parsed.query:
-        original = f"{original}?{parsed.query}"
-    return prefix, original
 
 
 def canonical_url(url: str) -> str | None:
@@ -263,6 +226,35 @@ def rewrite_css_bytes(body: bytes, page_url: str) -> bytes:
     except UnicodeEncodeError as err:
         print(f"Could not rewrite CSS: {err}")
         return body
+
+
+def _is_already_archived(url: str, base_url: str) -> bool:
+    if urlparse(url).netloc == urlparse(base_url).netloc:
+        return True
+    return _split_embedded_archive_url(url) is not None
+
+
+def _is_archive_path(url: str) -> bool:
+    path = urlparse(url).path
+    if _EMBEDDED_URL_RE.search(path):
+        return True
+    lowered = path.lower()
+    if lowered.startswith(("/wayback/", "/noframe/")):
+        return True
+    return re.match(r"/web/\d{4,}", lowered) is not None
+
+
+def _split_embedded_archive_url(url: str) -> tuple[str, str] | None:
+    parsed = urlparse(url)
+    match = _EMBEDDED_URL_RE.search(parsed.path)
+    if match is None:
+        return None
+
+    prefix = f"{parsed.scheme}://{parsed.netloc}{parsed.path[: match.start()]}"
+    original = parsed.path[match.start() :]
+    if parsed.query:
+        original = f"{original}?{parsed.query}"
+    return prefix, original
 
 
 def _document_base(text: str, page_url: str) -> str:
