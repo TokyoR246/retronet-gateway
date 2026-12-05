@@ -8,10 +8,8 @@ import re
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TypeVar
+from typing import ParamSpec, TypeVar
 from urllib.parse import urlparse
-
-from typing_extensions import ParamSpec
 
 from app.archives.arquivo import ArquivoArchiveProvider
 from app.cache.database import get_query_by_query, save_query_results

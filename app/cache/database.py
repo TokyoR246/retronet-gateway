@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.cache.objects import Capture, Page, Query, Resource
@@ -276,7 +276,7 @@ def save_resource(
     url: str, content_type: str, sha256: str, size: int, path: str
 ) -> Resource:
     conn = get_connection()
-    fetched_at = datetime.now(timezone.utc)
+    fetched_at = datetime.now(UTC)
 
     try:
         cursor = conn.cursor()
@@ -340,7 +340,7 @@ def get_resource_by_url(url: str) -> Resource | None:
 
 def save_miss(url: str) -> None:
     conn = get_connection()
-    checked_at = datetime.now(timezone.utc)
+    checked_at = datetime.now(UTC)
 
     try:
         cursor = conn.cursor()

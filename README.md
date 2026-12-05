@@ -6,13 +6,25 @@ A modern computer acts as a controlled HTTP proxy, archive retrieval system, com
 
 The vintage computer communicates with RetroNet over an isolated LAN. The gateway retrieves archived content using modern HTTPS connections, transforms it into legacy-browser-compatible HTML/CSS, and returns it to the vintage browser over ordinary HTTP.
 
+## Prerequisites
+
+RetroNet Gateway requires Python 3.14.
+
 ## Installation
 
-Installation instructions are pending.
+From the repository root, create a virtual environment and install the pinned dependencies:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+On Windows, activate the environment with `.venv\Scripts\activate` instead.
 
 ## Usage
 
-To start the application, run the following commands:
+With the virtual environment activated, start the gateway:
 
 ```bash
 python -m app.main
